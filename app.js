@@ -3,7 +3,6 @@ import { icon, seal } from './icons.js';
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const apiOrigin = document.querySelector('meta[name="hub-api-origin"]')?.content ?? '';
-const siteURL = apiOrigin || window.location.origin;
 const media = matchMedia('(max-width: 820px)');
 const officeIcons = { registrar: 'landmark', library: 'book', accounting: 'wallet', 'student-affairs': 'users' };
 const officeNames = {
@@ -61,12 +60,12 @@ async function api(path, options = {}) {
       body: data === undefined || isForm ? data : JSON.stringify(data), cache: 'no-store', credentials: 'include',
     });
   } catch {
-    throw new Error(apiOrigin ? 'The Hub API is unreachable. You can open the Hub directly below.' : 'The Hub is unreachable. Check your connection and try again.');
+    throw new Error('The Hub is unreachable. Check your connection and try again.');
   }
   if (response.status === 204) return null;
   const body = await response.json().catch(() => null);
   if (body === null && response.status === 401) {
-    throw new Error('The preview needs a signed-in ChatGPT session. Open the Hub in its own tab.');
+    throw new Error('The Hub service is unavailable. Try reloading this page.');
   }
   if (!response.ok) {
     const error = new Error(body?.error || 'The Hub could not complete the request.');
@@ -126,9 +125,8 @@ function loginScreen() {
         <button class="button primary auth-submit" type="submit">Sign in ${icon('arrow', 17)}</button>
         <p class="form-error" role="alert" hidden></p>
       </form>
-      ${config.setup_required ? `<a href="${apiOrigin ? apiOrigin + '/#setup' : '#setup'}" class="text-link verify-link">Set up the Registrar account</a><br>` : ''}
-      ${apiOrigin ? `<a class="text-link verify-link" href="${apiOrigin}/">Open the Hub directly</a><br>` : ''}
-      ${window.top !== window.self ? '<a class="text-link verify-link" href="/" target="_blank" rel="noopener">Open Hub in a new tab</a><br>' : ''}
+      ${config.setup_required ? '<a href="#setup" class="text-link verify-link">Set up the Registrar account</a><br>' : ''}
+      ${window.top !== window.self ? '<a class="text-link verify-link" href="./" target="_blank" rel="noopener">Open Hub in a new tab</a><br>' : ''}
       <a href="#verify" class="text-link verify-link">${icon('circleCheck', 16)} Verify a clearance slip ${icon('arrow', 16)}</a>
       <a href="#programs" class="text-link verify-link program-link">${icon('book', 16)} Program offerings</a>
 
@@ -362,8 +360,8 @@ function programs() {
 
 function setupContent() {
   if (apiOrigin) {
-    return `${heading('Set up the Registrar account', 'Use the main Hub to set up the first administrator.')}
-      <section class="panel verify-panel"><a class="button primary" href="${apiOrigin ? apiOrigin + '/#setup' : '#setup'}">Open Registrar setup</a></section>`;
+    return `${heading('Set up the Registrar account', 'The site owner must sign in once to create the first administrator.')}
+      <section class="panel verify-panel"><a class="button primary" href="${apiOrigin}/#setup">Continue to owner setup</a></section>`;
   }
   if (config.owner_setup && !config.owner_signed_in) {
     return `${heading('Set up the Registrar account', 'Sign in as the site owner to create the first administrator.')}
@@ -558,7 +556,7 @@ async function signIn(userRecord) {
   if (userRecord) {
     const { user: sessionUser } = await api('/session');
     if (!sessionUser || sessionUser.email !== userRecord.email) {
-      throw new Error('This browser blocked the Hub session. Open the Hub in its own tab and try again.');
+      throw new Error('This browser blocked the Hub session. Try signing in from an updated Chrome or Edge tab.');
     }
   }
   user = userRecord;
@@ -657,6 +655,7 @@ document.addEventListener('click', async (event) => {
   const trigger = event.target.closest('[data-action]');
   if (!trigger) return;
   const { action, id } = trigger.dataset;
+  if (action === 'reload') { window.location.reload(); return; }
   if (action === 'menu') {
     menuOpen = !menuOpen;
     updateMenu();
@@ -772,5 +771,5 @@ try {
 } catch (error) {
   app.classList.add('guest');
   app.innerHTML = `<main class="content guest-content" id="main" tabindex="-1"><div class="panel error-panel" role="alert">
-     <h1>DNSC Clearance Hub</h1><p>${escapeHtml(error.message)}</p><a class="text-link" href="${siteURL}/" target="_blank" rel="noopener">Open Hub in a new tab ${icon('arrow', 16)}</a></div></main>`;
+     <h1>DNSC Clearance Hub</h1><p>${escapeHtml(error.message)}</p><button class="button secondary" type="button" data-action="reload">Reload page</button></div></main>`;
 }
