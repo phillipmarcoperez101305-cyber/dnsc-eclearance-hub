@@ -4,7 +4,7 @@ The hosted portal uses a Cloudflare Worker and Sites D1. Individual accounts sha
 
 ## First use
 
-Open the Hub and select **Set up the Registrar account**. The hosted first-run flow requires the Sites owner to authenticate, then lets the owner create the first password-protected Registrar administrator. From **Accounts**, create student accounts linked to active IDs and staff accounts scoped to their office. Share initial passwords privately. Public visitors can see the sign-in form, program catalog and clearance-slip verification.
+Open the Hub and select **Set up the Registrar account**. The hosted first-run flow requires the Sites owner to authenticate, then lets the owner create the first password-protected Registrar administrator. From **Accounts**, create student accounts linked to active IDs and staff accounts scoped to their office. **Download login sheet** creates missing course accounts and saves their sign-in details in `DNSC-Hub-Logins.txt`. The sheet lists preexisting emails and roles. Use the password already set for each of those accounts. Share initial passwords privately. Public visitors can see the sign-in form, program catalog and clearance-slip verification.
 
 Registrar administrators can upload signed Library XML and Accounting CSV pairs through **Import office files**. Uploaded files enter the hosted drop queue, are verified and either archived or quarantined, with row rejection reasons recorded for the Registrar. Reports mask IDs and export CSV, JSON and XML. Office actions update the shared clearance immediately, record the acting account, and invalidate prior slips if clearance changes.
 

@@ -36,6 +36,7 @@ let catalog;
 let programQuery = '';
 let busy = false;
 let loadError = '';
+let coursePasswords;
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
@@ -379,7 +380,7 @@ function setupContent() {
 
 function accountList() {
   return `${heading('Manage accounts', 'Create accounts for students, clearance staff and Registrar administrators.', button('Create account', 'new-account', 'plus'))}
-    <section class="panel"><div class="panel-heading"><h2>Portal accounts</h2></div><div class="office-list">
+    <section class="panel"><div class="panel-heading"><h2>Portal accounts</h2>${button('Download login sheet', 'course-logins', '', 'secondary')}</div><div class="office-list">
       ${payload.accounts.map((account) => `<div class="read-row"><div><strong>${escapeHtml(account.email)}</strong>
         <small>${escapeHtml(account.student_id || officeNames[account.office] || 'Registrar administration')}</small></div>
         <span class="pill cleared">${escapeHtml(account.role)}</span></div>`).join('')}
@@ -397,6 +398,46 @@ function addAccount(trigger) {
       ${Object.entries(payload.offices).map(([id, name]) => `<option value="${id}">${escapeHtml(name)}</option>`).join('')}</select></label>
     <p class="form-error" role="alert" hidden></p></div>
     <div class="dialog-actions">${button('Cancel', 'close', '', 'secondary')}<button class="button primary" type="submit">Save account</button></div></form>`, trigger);
+}
+
+function courseLoginsDialog(trigger) {
+  openDialog('Download login sheet', `<form id="course-logins-form"><div class="dialog-body request-fields">
+    <p>Create any missing course accounts for two sample students and the four campus offices. The Notepad file includes sign-in details for new accounts and email addresses for existing accounts.</p>
+    <p>Keep the file private and share each password only with the person using that account.</p>
+    <p class="form-error" role="alert" hidden></p></div>
+    <div class="dialog-actions">${button('Cancel', 'close', '', 'secondary')}<button class="button primary" type="submit">Create missing accounts and download</button></div></form>`, trigger);
+}
+
+function saveDownload(blob, filename) {
+  const resource = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = resource;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(resource), 1000);
+}
+
+async function downloadCourseLogins() {
+  coursePasswords ??= Object.fromEntries(['student', 'cleared', 'affairs', 'library', 'cashier', 'records'].map((slot) => [
+    slot, Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+  ]));
+  const passwords = coursePasswords;
+  const { accounts, matched, skipped } = await api('/admin/accounts/course-logins', { method: 'POST', data: { passwords } });
+  if (coursePasswords !== passwords) return;
+  const lines = [
+    'DNSC e-Clearance Hub | Online logins',
+    `Sign in at ${location.origin}${location.pathname}`,
+    'Keep this file private. Share each password only with the person using that account.',
+    '',
+  ];
+  for (const account of accounts) {
+    const { email, role, student_id, office } = account;
+    const label = role === 'student' ? `Student ${student_id}` : officeNames[office] || 'Registrar administrator';
+    const password = matched[email] ? passwords[matched[email]] : 'Use the existing password for this account.';
+    lines.push(label, `Email: ${email}`, `Password: ${password}`, '');
+  }
+  lines.push(...skipped, '');
+  saveDownload(new Blob([lines.join('\r\n')], { type: 'text/plain;charset=utf-8' }), 'DNSC-Hub-Logins.txt');
 }
 
 function uploadDialog(trigger) {
@@ -560,6 +601,7 @@ async function signIn(userRecord) {
     }
   }
   user = userRecord;
+  coursePasswords = undefined;
   payload = null;
   filter = 'all';
   studentSlip = null;
@@ -595,6 +637,11 @@ async function onSubmit(event) {
       dialog.close();
       await load();
       showToast('Portal account created.');
+    } else if (form.id === 'course-logins-form') {
+      await downloadCourseLogins();
+      if (dialog.contains(form)) dialog.close();
+      await load();
+      showToast('Login sheet downloaded.');
     } else if (form.id === 'import-form') {
       const outcome = await api('/admin/imports', { method: 'POST', data: new FormData(form) });
       if (outcome.status === 'quarantined') {
@@ -672,6 +719,7 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'close') return dialog.close();
   if (action === 'new-account') return addAccount(trigger);
+  if (action === 'course-logins') return courseLoginsDialog(trigger);
   if (action === 'upload') return uploadDialog(trigger);
   if (action === 'profile') return profileDialog(trigger);
   if (action === 'office') return officeDialog(trigger, id);
@@ -704,12 +752,7 @@ document.addEventListener('click', async (event) => {
     } else if (action === 'report') {
       const response = await fetch(`${apiOrigin}/api/reports?format=${id}`, { credentials: 'include', cache: 'no-store' });
       if (!response.ok) throw new Error('The report could not be downloaded. Sign in and try again.');
-      const resource = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = resource;
-      link.download = `clearance-report.${id}`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(resource), 1000);
+      saveDownload(await response.blob(), `clearance-report.${id}`);
     } else if (action === 'sync-registrar') {
       const result = await api('/admin/sync', { method: 'POST', data: {} });
       await load();

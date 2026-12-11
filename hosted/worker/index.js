@@ -11,6 +11,14 @@ const offices = {
   registrar: 'Registrar’s Office', library: 'College Library',
   accounting: 'Accounting / Cashier', 'student-affairs': 'Student Affairs Office',
 };
+const courseAccounts = {
+  student: { role: 'student', student_id: '2023-59928', office: null },
+  cleared: { role: 'student', student_id: '2023-75691', office: null },
+  affairs: { role: 'staff', student_id: null, office: 'student-affairs' },
+  library: { role: 'staff', student_id: null, office: 'library' },
+  cashier: { role: 'staff', student_id: null, office: 'accounting' },
+  records: { role: 'staff', student_id: null, office: 'registrar' },
+};
 const rowsFor = (state) => state.roster ?? snapshot.students;
 const activeStudents = (state) => new Map(rowsFor(state).map((row) => [row.id, row]));
 const initialRows = (id) => snapshot.offices[id] ?? Object.entries(offices).map(([office, name]) => ({
@@ -260,6 +268,59 @@ async function createAccount(request, env, data) {
   return json({ user: { email, role, student_id, office } }, 201);
 }
 
+async function listAccounts(database) {
+  const { results } = await database.prepare('SELECT email,role,student_id,office FROM clearance_users ORDER BY role,email').all();
+  return results;
+}
+
+async function prepareCourseLogins(request, env, data) {
+  const { passwords } = await body(request, ['passwords']);
+  const slots = Object.entries(courseAccounts);
+  if (!passwords || Object.keys(passwords).length !== slots.length || slots.some(([key]) =>
+    !Object.hasOwn(passwords, key) || typeof passwords[key] !== 'string' || !/^[a-f0-9]{48}$/.test(passwords[key]))) {
+    fail(400, 'The download needs a generated password for each course account.');
+  }
+  const database = db(env);
+  const roster = activeStudents(data);
+  const accounts = await listAccounts(database);
+  const skipped = [];
+  const inserts = [];
+  const matched = {};
+  for (const [key, { role, student_id, office }] of slots) {
+    const email = `${key}@example.test`;
+    const sameAssignment = (account) => account.role === role && account.student_id === student_id && account.office === office;
+    if (student_id && roster.get(student_id)?.email !== `student-${student_id}@example.test`) {
+      skipped.push(`Course student ${student_id} is absent from the active course roster.`);
+      continue;
+    }
+    const existing = accounts.find((account) => account.email === email);
+    if (existing && sameAssignment(existing)) {
+      const row = await database.prepare('SELECT salt,password_hash FROM clearance_users WHERE email=?').bind(email).first();
+      if (row && equalSecret(row.password_hash, await passwordHash(passwords[key], row.salt))) matched[email] = key;
+      continue;
+    }
+    if (accounts.some(sameAssignment)) continue;
+    if (existing) {
+      skipped.push(`${email} is already assigned to another account.`);
+      continue;
+    }
+    const salt = randomId();
+    const hash = await passwordHash(passwords[key], salt);
+    const statement = database.prepare(`INSERT OR IGNORE INTO clearance_users (email,role,student_id,office,salt,password_hash)
+      SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM clearance_users WHERE role=? AND student_id IS ? AND office IS ?)`)
+      .bind(email, role, student_id, office, salt, hash, role, student_id, office);
+    inserts.push({ statement, email, key });
+  }
+  if (inserts.length) {
+    const results = await database.batch(inserts.map(({ statement }) => statement));
+    results.forEach(({ meta }, index) => {
+      const { email, key } = inserts[index];
+      if (meta.changes === 1) matched[email] = key;
+    });
+  }
+  return json({ accounts: await listAccounts(database), matched, skipped });
+}
+
 async function signOut(request, env) {
   const token = cookie(request, cookieName(request, env));
   if (token) await db(env).prepare('DELETE FROM clearance_sessions WHERE id=?').bind(await sha256(token)).run();
@@ -472,7 +533,7 @@ async function route(request, env) {
   }
   const current = await session(request, env);
   if (endpoint === 'GET /api/session') return json({ user: current?.user ?? null });
-  if (!current) fail(401, 'Choose a demo account to continue.');
+  if (!current) fail(401, 'Sign in to the Hub to continue.');
   if (endpoint === 'GET /api/deadline') return deadline();
   const { user, space } = current;
   const { data } = await readSpace(env, space);
@@ -552,10 +613,10 @@ async function route(request, env) {
         imports: [...data.imports, ...snapshot.imports] });
     }
     case 'GET /api/admin/accounts': {
-      const result = await db(env).prepare('SELECT email,role,student_id,office FROM clearance_users ORDER BY role,email').all();
-      return json({ accounts: result.results, students: rowsFor(data).map(({ id, name, program }) => ({ id, name, program })), offices });
+      return json({ accounts: await listAccounts(db(env)), students: rowsFor(data).map(({ id, name, program }) => ({ id, name, program })), offices });
     }
     case 'POST /api/admin/accounts': return createAccount(request, env, data);
+    case 'POST /api/admin/accounts/course-logins': return prepareCourseLogins(request, env, data);
     case 'POST /api/admin/sync': {
       await body(request, []);
       if (!env.HUB_REGISTRAR_URL || !env.HUB_REGISTRAR_KEY) fail(503, 'No Registrar API is configured for this Site.');

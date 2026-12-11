@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { Miniflare } from 'miniflare';
@@ -175,4 +175,29 @@ test('Pages access is origin-scoped and uses separate partitioned sessions', asy
   });
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get('Access-Control-Allow-Origin'), null);
+});
+
+test('login sheet provisions missing course accounts and preserves existing passwords', async () => {
+  const path = '/api/admin/accounts/course-logins';
+  const slots = ['student', 'cleared', 'affairs', 'library', 'cashier', 'records'];
+  const generate = () => Object.fromEntries(slots.map((slot) => [slot, randomBytes(24).toString('hex')]));
+  const passwords = generate();
+  assert.equal((await stranger(path, { passwords })).status, 401);
+  assert.equal((await staff(path, { passwords })).status, 403);
+  assert.equal((await admin(path, { passwords: { library: passwords.library } })).status, 400);
+  const response = await admin(path, { passwords });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  const result = await response.json();
+  assert.deepEqual(result.matched, { 'library@example.test': 'library', 'cashier@example.test': 'cashier', 'records@example.test': 'records' });
+  assert.equal(result.accounts.length, 7);
+  assert.equal(result.accounts.filter(({ role }) => role === 'admin').length, 1);
+  assert.ok(result.accounts.every((account) => Object.keys(account).length === 4));
+  const library = client();
+  assert.equal((await logIn(library, 'library@example.test', passwords.library)).status, 200);
+  assert.equal((await json(library('/api/session'))).user.office, 'library');
+  assert.equal((await logIn(student, 'student@project.test')).status, 200);
+  assert.deepEqual(await json(admin(path, { passwords })), result);
+  assert.deepEqual((await json(admin(path, { passwords: generate() }))).matched, {});
+  assert.equal((await logIn(library, 'library@example.test', passwords.library)).status, 200);
 });
