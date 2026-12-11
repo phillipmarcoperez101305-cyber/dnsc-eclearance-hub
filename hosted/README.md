@@ -1,7 +1,23 @@
-# DNSC e-Clearance Hub public coursework demo
+# DNSC e-Clearance Hub | IT312 course deployment
 
-This deployment uses a Cloudflare Worker and a Sites D1 binding. It uses the same DNSC interface and published program catalog as the local Flask project. The bundled initial clearance snapshot was generated from a fresh synthetic Registrar roster and the signed IT312 Library and Accounting exports using the local project's importer. No runtime database, student information from a real registry, or local credentials are included.
+The hosted portal uses a Cloudflare Worker and Sites D1. Individual accounts share a single course clearance roster and workflow. Starter records are synthetic and were initialized from the supplied IT312 fixtures. No local database, actual school records or development credentials are included.
 
-The public demo lets each browser open synthetic student, staff and Registrar accounts and keep its own clearance requests and decisions as it switches roles. QR slips are signed with a hosted secret and can be checked from a second browser until expiry or an office decision changes. The public deployment shows the starter import results. Direct office file drops, the separate mock server, password sign-in and scheduled import jobs belong to the local Flask version.
+## First use
 
-Run `npm ci`, `npm run build` and `npm test`. The tests run the same Worker bundle against a temporary D1 database using Miniflare. The deployment archive contains the Sites manifest, Worker and versioned migrations in `dist/`.
+Open the Hub and select **Set up the Registrar account**. The hosted first-run flow requires the Sites owner to authenticate, then lets the owner create the first password-protected Registrar administrator. From **Accounts**, create student accounts linked to active IDs and staff accounts scoped to their office. Share initial passwords privately. Public visitors can see the sign-in form, program catalog and clearance-slip verification.
+
+Registrar administrators can upload signed Library XML and Accounting CSV pairs through **Import office files**. Uploaded files enter the hosted drop queue, are verified and either archived or quarantined, with row rejection reasons recorded for the Registrar. Reports mask IDs and export CSV, JSON and XML. Office actions update the shared clearance immediately, record the acting account, and invalidate prior slips if clearance changes.
+
+## Configuration
+
+Declare D1 as `DB` and configure the following through the hosting provider's secret settings:
+
+- `HUB_OWNER_EMAIL`: authorized Sites owner for first-run Registrar setup.
+- `HUB_SLIP_KEY`: independent random signing key for QR clearance slips.
+- `HUB_IMPORT_KEY`: independent random signing key shared securely with approved file producers. The exact bundled starter fixtures are recognized by their published manifest and digest.
+- `HUB_REGISTRAR_URL` and `HUB_REGISTRAR_KEY`: optional HTTPS roster service using the supplied mock Registrar contract. The hosted deployment starts from the course snapshot until this upstream is configured.
+- `HUB_ACCOUNTING_TERM`: optional exact term label for new Accounting records. The default matches the starter CSV.
+
+The local Flask edition remains the course's Python/SQLite implementation. It includes the separate HTTP mock Registrar, filesystem drop folder and daily automation. The hosted Worker processes uploaded pairs immediately. It has no separately scheduled daily import or HOLD summary at this URL.
+
+Build and test with `npm ci`, `npm run build` and `npm test`. Tests use the Worker bundle with isolated Miniflare D1. The deployment archive contains the Sites manifest, bundled Worker and versioned SQL migrations.

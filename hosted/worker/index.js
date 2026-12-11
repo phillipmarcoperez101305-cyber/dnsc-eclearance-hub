@@ -2,28 +2,29 @@ import qrFactory from 'qrcode-generator';
 import snapshot from './demo-snapshot.json';
 import programs from './programs.json';
 import assets from './assets.generated.js';
+import starterManifests from './starter-manifests.json';
+import { validatePair } from './imports.js';
+import { fetchRegistrar } from './registrar.js';
+import { accountEmail, accountPassword, equalSecret, passwordHash, sessionName, sharedSpace } from './accounts.js';
 
 const offices = {
   registrar: 'Registrar’s Office', library: 'College Library',
   accounting: 'Accounting / Cashier', 'student-affairs': 'Student Affairs Office',
 };
-const accounts = {
-  student: ['student@example.test', 'student', '2023-59928'],
-  cleared: ['cleared@example.test', 'student', '2023-75691'],
-  staff: ['affairs@example.test', 'staff', null, 'student-affairs'],
-  admin: ['registrar@example.test', 'admin'],
-  library: ['library@example.test', 'staff', null, 'library'],
-  accounting: ['cashier@example.test', 'staff', null, 'accounting'],
-  registrar: ['records@example.test', 'staff', null, 'registrar'],
-};
-const students = new Map(snapshot.students.map((row) => [row.id, row]));
-const sessionName = '__Host-dnsc-demo-session';
-const spaceName = '__Host-dnsc-demo-space';
+const rowsFor = (state) => state.roster ?? snapshot.students;
+const activeStudents = (state) => new Map(rowsFor(state).map((row) => [row.id, row]));
+const initialRows = (id) => snapshot.offices[id] ?? Object.entries(offices).map(([office, name]) => ({
+  office, name, status: office === 'registrar' ? 'CLEARED' : 'HOLD',
+  reason: office === 'registrar' ? 'Active enrollment verified.' : 'Awaiting an office record or staff sign-off.',
+  source: office === 'registrar' ? 'registrar-api' : null, updated: null,
+}));
 const lifetime = 8 * 3600;
 const slipLifetime = 7 * 86400;
 const idPattern = /^[a-zA-Z0-9_-]{32}$/;
 const encoder = new TextEncoder();
-const emptyState = () => ({ decisions: {}, requests: {}, affairs: {}, activity: [], next: 0 });
+const emptyState = () => ({
+  decisions: {}, requests: {}, affairs: {}, activity: [], next: 0, imports: [], rejects: [],
+});
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -68,8 +69,8 @@ const now = () => Math.floor(Date.now() / 1000);
 const time = () => new Date().toISOString();
 const mask = (id) => `••••-${id.slice(-3)}`;
 const keyFor = (student, office) => `${student}/${office}`;
-function accountUser(account) {
-  const [email, role, student_id = null, office = null] = accounts[account];
+function accountUser(row) {
+  const { email, role, student_id, office } = row;
   return { email, role, student_id, office };
 }
 function db(env) {
@@ -79,11 +80,14 @@ function db(env) {
 async function session(request, env) {
   const token = cookie(request, sessionName);
   if (!token) return null;
-  const row = await db(env).prepare('SELECT space, account FROM demo_sessions WHERE id=? AND expires>?').bind(await sha256(token), now()).first();
-  return row && Object.hasOwn(accounts, row.account) ? { space: row.space, user: accountUser(row.account) } : null;
+  const row = await db(env).prepare('SELECT u.email,u.role,u.student_id,u.office FROM clearance_sessions s JOIN clearance_users u ON u.email=s.email WHERE s.id=? AND s.expires>?')
+    .bind(await sha256(token), now()).first();
+  return row ? { space: sharedSpace, user: accountUser(row) } : null;
 }
 async function body(request, required, optional = []) {
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) fail(415, 'Send a JSON request body.');
+  const length = Number(request.headers.get('Content-Length') ?? 0);
+  if (length > 4096) fail(413, 'The request is too large.');
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength > 4096) fail(413, 'The request is too large.');
   let value;
@@ -102,7 +106,7 @@ function field(value, limit, optional = false) {
   return value.trim();
 }
 function clearance(data, id) {
-  const rows = snapshot.offices[id].map((record) => {
+  const rows = initialRows(id).map((record) => {
     const key = keyFor(id, record.office);
     return { ...record, ...data.decisions[key], review_pending: Boolean(data.requests[key]) };
   });
@@ -151,27 +155,98 @@ function staticResponse(path, method) {
   return safe(new Response(binary, { headers: { 'Content-Type': type, 'Cache-Control': cache } }));
 }
 
-async function openDemo(request, env) {
-  const selected = field((await body(request, ['account'])).account, 20);
-  if (!Object.hasOwn(accounts, selected)) fail(400, 'Unknown demo account.');
-  let space = cookie(request, spaceName);
-  if (!space || !await db(env).prepare('SELECT id FROM demo_spaces WHERE id=?').bind(space).first()) {
-    space = randomId();
-    await db(env).prepare('INSERT INTO demo_spaces(id,data) VALUES (?,?)').bind(space, JSON.stringify(emptyState())).run();
-  }
-  const previous = cookie(request, sessionName);
+async function rateLimit(request, env) {
+  const minute = Math.floor(now() / 60);
+  const address = await sha256(request.headers.get('CF-Connecting-IP') ?? 'local');
+  const statements = [
+    db(env).prepare('DELETE FROM clearance_login_limits WHERE minute < ?').bind(minute - 2),
+    db(env).prepare('INSERT INTO clearance_login_limits VALUES (?,?,1) ON CONFLICT(address,minute) DO UPDATE SET attempts=attempts+1 RETURNING attempts').bind(address, minute),
+  ];
+  const [, result] = await db(env).batch(statements);
+  if (result.results[0].attempts > 12) fail(429, 'Too many sign-in attempts. Wait a minute and try again.');
+}
+
+async function issueSession(request, env, user) {
   const token = randomId();
-  const queries = [db(env).prepare('INSERT INTO demo_sessions VALUES (?,?,?,?)').bind(await sha256(token), space, selected, now() + lifetime)];
-  if (previous) queries.unshift(db(env).prepare('DELETE FROM demo_sessions WHERE id=?').bind(await sha256(previous)));
+  const previous = cookie(request, sessionName);
+  const queries = [db(env).prepare('DELETE FROM clearance_sessions WHERE expires<=?').bind(now())];
+  if (previous) queries.push(db(env).prepare('DELETE FROM clearance_sessions WHERE id=?').bind(await sha256(previous)));
+  queries.push(db(env).prepare('INSERT INTO clearance_sessions VALUES (?,?,?)').bind(await sha256(token), user.email, now()+lifetime));
   await db(env).batch(queries);
-  const response = json({ user: accountUser(selected) });
-  response.headers.append('Set-Cookie', authCookie(spaceName, space, 30 * 86400));
+  const response = json({ user: accountUser(user) });
   response.headers.append('Set-Cookie', authCookie(sessionName, token, lifetime));
   return response;
 }
+async function signIn(request, env) {
+  const input = await body(request, ['email', 'password']);
+  const email = accountEmail(input.email, fail);
+  const password = accountPassword(input.password, fail, 1);
+  await rateLimit(request, env);
+  const user = await db(env).prepare('SELECT * FROM clearance_users WHERE email=?').bind(email).first();
+  const computed = await passwordHash(password, user?.salt ?? 'unavailable-v1-placeholder');
+  if (!user || !equalSecret(user.password_hash, computed)) fail(401, 'Email or password is incorrect.');
+  return issueSession(request, env, user);
+}
+function isSiteOwner(request, env) {
+  const visitor = request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
+  return !!(env.HUB_OWNER_EMAIL && request.headers.get('oai-authenticated-user-id') &&
+    visitor === env.HUB_OWNER_EMAIL.trim().toLowerCase());
+}
+const setupComplete = async (env) => Boolean(await db(env).prepare('SELECT id FROM clearance_setup WHERE id=1').first());
+async function setup(request, env) {
+  if (await setupComplete(env)) fail(409, 'The Registrar account has already been set up.');
+  const input = await body(request, ['email', 'password'], ['setup_code']);
+  const code = field(input.setup_code, 128, true);
+  const email = accountEmail(input.email, fail);
+  const password = accountPassword(input.password, fail);
+  await rateLimit(request, env);
+  if (env.HUB_OWNER_EMAIL) {
+    if (!isSiteOwner(request, env)) fail(403, 'Sign in as the Site owner to set up the first Registrar account.');
+  } else if (!env.HUB_SETUP_KEY || !equalSecret(env.HUB_SETUP_KEY, code)) {
+    fail(403, 'The setup code is incorrect.');
+  }
+  const salt = randomId();
+  const computed = await passwordHash(password, salt);
+  const user = { email, role: 'admin', student_id: null, office: null };
+  try {
+    await db(env).batch([
+      db(env).prepare('INSERT INTO clearance_setup VALUES (1)'),
+      db(env).prepare('INSERT INTO clearance_users VALUES (?,?,?,?,?,?)').bind(email, user.role, null, null, salt, computed),
+      db(env).prepare('INSERT INTO demo_spaces(id,data) VALUES (?,?)').bind(sharedSpace, JSON.stringify(emptyState())),
+    ]);
+  } catch (error) {
+    if (await setupComplete(env)) fail(409, 'The Registrar account has already been set up.');
+    throw error;
+  }
+  return issueSession(request, env, user);
+}
+
+async function createAccount(request, env, data) {
+  const input = await body(request, ['email', 'password', 'role'], ['student_id', 'office']);
+  const email = accountEmail(input.email, fail);
+  const password = accountPassword(input.password, fail);
+  const { role } = input;
+  if (!['student', 'staff', 'admin'].includes(role)) fail(400, 'Choose a valid role.');
+  const student_id = input.student_id || null;
+  const office = input.office || null;
+  if (role === 'student' && (typeof student_id !== 'string' || !activeStudents(data).has(student_id) || office !== null)) fail(400, 'Select an active student and leave office blank.');
+  if (role === 'staff' && (typeof office !== 'string' || !Object.hasOwn(offices, office) || student_id !== null)) fail(400, 'Select a campus office and leave student ID blank.');
+  if (role === 'admin' && (office !== null || student_id !== null)) fail(400, 'Administrators do not have a student ID or office assignment.');
+  const salt = randomId();
+  const computed = await passwordHash(password, salt);
+  try {
+    await db(env).prepare('INSERT INTO clearance_users VALUES (?,?,?,?,?,?)')
+      .bind(email, role, student_id, office, salt, computed).run();
+  } catch (error) {
+    if (String(error.message).includes('UNIQUE constraint')) fail(409, 'That email or student ID already has an account.');
+    throw error;
+  }
+  return json({ user: { email, role, student_id, office } }, 201);
+}
+
 async function signOut(request, env) {
   const token = cookie(request, sessionName);
-  if (token) await db(env).prepare('DELETE FROM demo_sessions WHERE id=?').bind(await sha256(token)).run();
+  if (token) await db(env).prepare('DELETE FROM clearance_sessions WHERE id=?').bind(await sha256(token)).run();
   return safe(new Response(null, { status: 204, headers: {
     'Cache-Control': 'no-store', 'Set-Cookie': authCookie(sessionName, '', 0),
   } }));
@@ -207,7 +282,7 @@ async function verifySlip(request, env) {
   if (!slip) fail(404, 'Clearance code could not be verified.');
   if (slip.expires <= now()) fail(410, 'Clearance code expired.');
   const { data } = await readSpace(env, slip.space);
-  if (clearanceRevision(data, slip.student) !== slip.revision) fail(410, 'The student’s clearance changed after the slip was issued.');
+  if (!activeStudents(data).has(slip.student) || clearanceRevision(data, slip.student) !== slip.revision) fail(410, 'The student’s clearance changed after the slip was issued.');
   return json({ valid: true, student_id: mask(slip.student), issued: slip.issued, expires: slip.expires });
 }
 
@@ -234,7 +309,7 @@ async function deadline() {
 }
 function exportReport(data, format) {
   const fields = ['student_id', 'overall', ...Object.keys(offices).map((name) => name.replace('-', '_'))];
-  const rows = snapshot.students.map((student) => {
+  const rows = rowsFor(data).map((student) => {
     const status = clearance(data, student.id);
     return { student_id: mask(student.id), overall: status.overall,
       ...Object.fromEntries(status.offices.map((office) => [office.office.replace('-', '_'), office.status])) };
@@ -252,6 +327,79 @@ function exportReport(data, format) {
   return safe(Response.json({ records: rows }, { headers }));
 }
 
+async function stageFile(request, env, owner) {
+  if (!request.headers.get('Content-Type')?.startsWith('multipart/form-data;')) fail(415, 'Attach the office file and manifest.');
+  const length = Number(request.headers.get('Content-Length') ?? 0);
+  if (!length || length > 150_000) fail(413, 'Keep the file pair under 150 KB.');
+  let form;
+  try { form = await request.formData(); }
+  catch { fail(400, 'The file upload could not be parsed.'); }
+  if ([...form.keys()].length !== 2 || form.getAll('export_file').length !== 1 || form.getAll('manifest').length !== 1) {
+    fail(400, 'Upload one export and one manifest.');
+  }
+  const file = form.get('export_file'), manifest = form.get('manifest');
+  if (!(file instanceof File) || !(manifest instanceof File) || !file.size || !manifest.size
+      || !/^(library_export_\d{4}-\d{2}-\d{2}\.xml|accounting_balances_\d{4}-\d{2}-\d{2}\.csv)$/.test(file.name)
+      || manifest.name !== `${file.name}.manifest.json` || manifest.size > 4096) fail(400, 'The export or manifest filename does not match the course format.');
+  const id = randomId();
+  await db(env).prepare("INSERT INTO clearance_drop_files VALUES (?,?,?,?,?,?,'queued',NULL)")
+    .bind(id, file.name, await file.arrayBuffer(), await manifest.text(), owner, time()).run();
+  return id;
+}
+
+async function processFile(env, row) {
+  let result;
+  try {
+    result = await validatePair(row.filename, new Uint8Array(row.payload), row.manifest, env.HUB_IMPORT_KEY,
+      starterManifests, activeStudents((await readSpace(env, sharedSpace)).data), env.HUB_ACCOUNTING_TERM ?? '1S 2026-2027');
+  } catch (error) {
+    const reason = String(error.message).slice(0, 250);
+    await db(env).prepare("UPDATE clearance_drop_files SET status='quarantined',reason=? WHERE id=? AND status='queued'").bind(reason,row.id).run();
+    return { status: 'quarantined', reason };
+  }
+  const outcome = await change(env, sharedSpace, (state) => {
+    const prior = state.imports.find((entry) => entry.nonce === result.nonce || (entry.source === result.source && entry.hash === result.hash));
+    if (prior?.id === row.id) return { status: 'archived', accepted: prior.accepted, rejected: prior.rejected };
+    if (prior || starterManifests.some((entry) => entry.nonce === result.nonce || (entry.source === result.source && entry.sha256 === result.hash))) {
+      return { status: 'quarantined', reason: 'This signed office export has already been processed.' };
+    }
+    if (state.imports.some((entry) => entry.source === result.source && entry.exported > result.exported)) {
+      return { status: 'quarantined', reason: 'This export is older than the most recent accepted snapshot.' };
+    }
+    const occurred = time();
+    const currentStudents = activeStudents(state);
+    if (result.accepted.some((row) => !currentStudents.has(row.id))) fail(409, 'The Registrar roster changed during import. Process this queued file again.');
+    for (const record of result.accepted) {
+      const { id: student_id, status, reason } = record;
+      const key = keyFor(student_id, result.source);
+      const current = clearance(state, student_id).offices.find((entry) => entry.office === result.source);
+      if (current.status === status && current.reason === reason) continue;
+      event(state, { actor: 'signed-import', action: status, detail: reason, office: result.source, student_id });
+      state.decisions[key] = { status, reason, source: 'signed-import', updated: occurred, revision: state.next };
+      delete state.requests[key];
+    }
+    state.rejects = result.rejected.map((entry) => ({ ...entry, filename: row.filename, occurred })).concat(state.rejects).slice(0, 100);
+    const accepted = result.accepted.length, rejected = result.rejected.length;
+    state.imports.unshift({ id: row.id, file_name: row.filename, source: result.source, exported: result.exported,
+      nonce: result.nonce, hash: result.hash, accepted, rejected, processed: occurred });
+    event(state, { actor: row.owner, action: 'IMPORT', detail: `${row.filename}: ${accepted} accepted, ${rejected} rejected`, office: result.source, student_id: null });
+    return { status: 'archived', accepted, rejected };
+  });
+  await db(env).prepare("UPDATE clearance_drop_files SET status=?,reason=? WHERE id=? AND status='queued'")
+    .bind(outcome.status, outcome.reason ?? null, row.id).run();
+  return outcome;
+}
+
+async function executeImports(env, ids) {
+  const statement = ids?.length
+    ? db(env).prepare("SELECT * FROM clearance_drop_files WHERE status='queued' AND id=?").bind(ids[0])
+    : db(env).prepare("SELECT * FROM clearance_drop_files WHERE status='queued' ORDER BY created LIMIT 10");
+  const { results } = await statement.all();
+  const outcomes = [];
+  for (const row of results) outcomes.push({ file: row.filename, ...await processFile(env, row) });
+  return outcomes;
+}
+
 async function route(request, env) {
   const { pathname, searchParams, origin } = new URL(request.url);
   const { method } = request;
@@ -267,9 +415,11 @@ async function route(request, env) {
       request.headers.get('Sec-Fetch-Site') === 'cross-site') fail(403, 'Cross-site requests are unavailable.');
   }
   switch (endpoint) {
-    case 'GET /api/config': return json({ demo: true, hosted_demo: true, term: '1st Semester, AY 2026–2027' });
+    case 'GET /api/config': return json({ course_hosted: true, setup_required: !await setupComplete(env), owner_signed_in: isSiteOwner(request, env),
+      owner_setup: Boolean(env.HUB_OWNER_EMAIL), registrar_sync: Boolean(env.HUB_REGISTRAR_URL && env.HUB_REGISTRAR_KEY), term: '1st Semester, AY 2026–2027' });
     case 'GET /api/programs': return json(programs);
-    case 'POST /api/demo': return openDemo(request, env);
+    case 'POST /api/setup': return setup(request, env);
+    case 'POST /api/login': return signIn(request, env);
     case 'DELETE /api/session': return signOut(request, env);
     case 'POST /api/slips/verify': return verifySlip(request, env);
   }
@@ -283,8 +433,10 @@ async function route(request, env) {
   if (pathname.startsWith('/api/me/')) {
     requireRole(current, 'student');
     const id = user.student_id;
+    const currentStudent = activeStudents(data).get(id);
+    if (!currentStudent) fail(403, 'This account no longer has an active enrollment.');
     if (endpoint === 'GET /api/me/clearance') {
-      return json({ student: students.get(id), ...clearance(data, id),
+      return json({ student: currentStudent, ...clearance(data, id),
         activity: [...data.activity, ...snapshot.activity].filter((entry) => entry.student_id === id).slice(0, 50) });
     }
     if (endpoint === 'POST /api/me/slips') {
@@ -309,7 +461,7 @@ async function route(request, env) {
     requireRole(current, 'staff');
     if (endpoint === 'GET /api/staff/queue') {
       return json({
-        office: user.office, name: offices[user.office], students: snapshot.students.map((student) => ({
+        office: user.office, name: offices[user.office], students: rowsFor(data).map((student) => ({
           ...clearance(data, student.id).offices.find((row) => row.office === user.office),
           id: student.id, name: student.name, program: student.program,
           note: data.requests[keyFor(student.id, user.office)]?.note ?? null,
@@ -320,7 +472,7 @@ async function route(request, env) {
     const match = /^\/api\/staff\/students\/([0-9]{4}-[0-9]{5})\/(decision|affairs)$/.exec(pathname);
     if (method === 'PUT' && match) {
       const [, student, operation] = match;
-      if (!students.has(student)) fail(404, 'Active student not found.');
+      if (!activeStudents(data).has(student)) fail(404, 'Active student not found.');
       if (operation === 'affairs') {
         if (user.office !== 'student-affairs') fail(403, 'Only Student Affairs staff may edit this record.');
         const { memberships, unreturned } = await body(request, ['memberships', 'unreturned']);
@@ -346,13 +498,56 @@ async function route(request, env) {
   if (report || pathname.startsWith('/api/admin/')) requireRole(current, 'admin');
   switch (endpoint) {
     case 'GET /api/admin/overview': {
-      const statuses = snapshot.students.map((student) => clearance(data, student.id));
+      const statuses = rowsFor(data).map((student) => clearance(data, student.id));
       return json({ total: statuses.length, cleared: statuses.filter((row) => row.overall === 'CLEARED').length,
         offices: Object.entries(offices).map(([office, name]) => ({ office, name,
           holds: statuses.filter((row) => row.offices.some((entry) => entry.office === office && entry.status === 'HOLD')).length })),
-        imports: snapshot.imports });
+        imports: [...data.imports, ...snapshot.imports] });
     }
-    case 'GET /api/admin/rejects': return json({ records: snapshot.rejects });
+    case 'GET /api/admin/accounts': {
+      const result = await db(env).prepare('SELECT email,role,student_id,office FROM clearance_users ORDER BY role,email').all();
+      return json({ accounts: result.results, students: rowsFor(data).map(({ id, name, program }) => ({ id, name, program })), offices });
+    }
+    case 'POST /api/admin/accounts': return createAccount(request, env, data);
+    case 'POST /api/admin/sync': {
+      await body(request, []);
+      if (!env.HUB_REGISTRAR_URL || !env.HUB_REGISTRAR_KEY) fail(503, 'No Registrar API is configured for this Site.');
+      let records;
+      try { records = await fetchRegistrar(env.HUB_REGISTRAR_URL, env.HUB_REGISTRAR_KEY); }
+      catch (error) { fail(502, String(error.message || 'Registrar sync failed.')); }
+      await change(env, sharedSpace, (state) => {
+        const allIds = new Set(records.map((row) => row.id));
+        for (const prior of rowsFor(state)) {
+          if (!allIds.has(prior.id)) {
+            event(state, { actor: user.email, action: 'HOLD', detail: 'Not in the active Registrar roster.', office: 'registrar', student_id: prior.id });
+            state.decisions[keyFor(prior.id, 'registrar')] = { status: 'HOLD', reason: 'No active enrollment.', revision: state.next };
+          }
+        }
+        for (const record of records) {
+          const key = keyFor(record.id, 'registrar');
+          if (state.decisions[key]?.reason === 'No active enrollment.') {
+            event(state, { actor: user.email, action: 'CLEARED', detail: 'Active enrollment verified.', office: 'registrar', student_id: record.id });
+            state.decisions[key] = { status: 'CLEARED', reason: 'Active enrollment verified.', source: 'registrar-api', updated: time(), revision: state.next };
+          }
+        }
+        state.roster = records;
+        event(state, { actor: user.email, action: 'ROSTER_SYNC', detail: `${records.length} active records.`, office: 'registrar', student_id: null });
+      });
+      return json({ roster: records.length });
+    }
+    case 'POST /api/admin/imports': {
+      const id = await stageFile(request, env, user.email);
+      const [outcome] = await executeImports(env, [id]);
+      return json(outcome ?? { status: 'queued' }, 201);
+    }
+    case 'POST /api/admin/imports/process': {
+      await body(request, []);
+      return json({ files: await executeImports(env) });
+    }
+    case 'GET /api/admin/rejects': {
+      const files = await db(env).prepare("SELECT filename,reason,created AS occurred FROM clearance_drop_files WHERE status='quarantined' ORDER BY created DESC LIMIT 25").all();
+      return json({ records: [...files.results, ...data.rejects, ...snapshot.rejects] });
+    }
     case 'GET /api/admin/audit': return json({ records: [...data.activity, ...snapshot.activity].slice(0, 100).map((row) => ({
       ...row, student_id: row.student_id ? mask(row.student_id) : null,
     })) });

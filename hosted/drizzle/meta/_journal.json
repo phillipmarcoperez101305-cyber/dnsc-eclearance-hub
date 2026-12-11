@@ -1,1 +1,1 @@
-{"version":"7","dialect":"sqlite","entries":[{"idx":0,"version":"6","when":1796947200000,"tag":"0000_demo","breakpoints":true}]}
+{"version": "7", "dialect": "sqlite", "entries": [{"idx": 0, "version": "6", "when": 1796947200000, "tag": "0000_demo", "breakpoints": true}, {"idx": 1, "version": "6", "when": 1796965800000, "tag": "0001_accounts", "breakpoints": true}, {"idx": 2, "version": "6", "when": 1796965900000, "tag": "0002_drop_folder", "breakpoints": true}]}

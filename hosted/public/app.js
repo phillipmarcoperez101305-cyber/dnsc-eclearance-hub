@@ -11,19 +11,12 @@ const officeNames = {
 const navigation = {
   student: { dashboard: ['Dashboard', 'grid'], clearance: ['My Clearance', 'clipboard'], activity: ['Activity', 'history'] },
   staff: { queue: ['Review queue', 'clipboard'] },
-  admin: { overview: ['Overview', 'grid'], imports: ['Import logs', 'clipboard'], audit: ['Audit trail', 'history'] },
+  admin: { overview: ['Overview', 'grid'], accounts: ['Accounts', 'users'], imports: ['Import logs', 'clipboard'], audit: ['Audit trail', 'history'] },
 };
 const status = {
   CLEARED: { label: 'Cleared', color: 'cleared', icon: 'circleCheck' },
   HOLD: { label: 'On hold', color: 'action', icon: 'circleAlert' },
 };
-const demoAccounts = [
-  ['student', 'Student', 'user'], ['staff', 'Office staff', 'users'], ['admin', 'Registrar', 'landmark'],
-];
-const extraDemoAccounts = [
-  ['cleared', 'Cleared student'], ['library', 'Library staff'], ['accounting', 'Accounting staff'], ['registrar', 'Registrar staff'],
-];
-
 let config = {};
 let user = null;
 let payload = null;
@@ -58,11 +51,12 @@ const button = (text, action, glyph, type = 'primary') =>
 
 async function api(path, options = {}) {
   const { method = 'GET', data } = options;
+  const isForm = data instanceof FormData;
   let response;
   try {
     response = await fetch(`/api${path}`, {
-      method, headers: data === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: data === undefined ? undefined : JSON.stringify(data), cache: 'no-store',
+      method, headers: data === undefined || isForm ? {} : { 'Content-Type': 'application/json' },
+      body: data === undefined || isForm ? data : JSON.stringify(data), cache: 'no-store',
     });
   } catch {
     throw new Error('The Hub is unreachable. Check your connection and try again.');
@@ -88,6 +82,7 @@ function page() {
   const hash = location.hash.slice(1);
   if (hash === 'verify' || hash.startsWith('verify/')) return 'verify';
   if (hash === 'programs') return 'programs';
+  if (!user && hash === 'setup' && config.setup_required) return 'setup';
   if (!user) return 'login';
   if (hash === 'help') return 'help';
   const available = navigation[user.role];
@@ -123,24 +118,17 @@ function loginScreen() {
       <p class="section-label">SEMESTER CLEARANCE PORTAL</p>
       <h1>Sign in to the Hub</h1>
       <p class="auth-description">View clearance, review office requests, or run Registrar reports.</p>
-      ${config.hosted_demo ? '<p class="hosted-demo-note">Choose a demo account below to explore the portal. Each browser has its own sample clearance workspace.</p>' : `<form class="request-fields" id="login-form">
+<form class="request-fields" id="login-form">
         <label>Email address<input name="email" type="email" autocomplete="username" placeholder="you@example.edu.ph" maxlength="154" required></label>
         <div class="password-field"><label for="hub-password">Password</label><div class="password-control"><input id="hub-password" name="password" type="password" autocomplete="current-password" maxlength="256" placeholder="Enter your password" required><button type="button" class="text-button password-toggle" data-action="password-visibility" aria-controls="hub-password" aria-pressed="false">Show</button></div></div>
         <button class="button primary auth-submit" type="submit">Sign in ${icon('arrow', 17)}</button>
         <p class="form-error" role="alert" hidden></p>
-      </form>`}
-      ${config.demo ? `<section class="demo-accounts" aria-label="Synthetic demo accounts"><div class="demo-heading"><span class="office-icon">${icon('help', 17)}</span><div><h2>Explore with sample data</h2><p>IT312 coursework demo. These shortcuts use synthetic records.</p></div></div>
-        ${config.local_demo ? '<p class="local-logins-note">For password sign-in, open <strong>DNSC-Demo-Logins.txt</strong> in your project folder.</p>' : ''}
-        <div class="demo-options">${demoAccounts.map(([id, name, glyph]) =>
-          `<button type="button" data-action="demo" data-id="${id}">${icon(glyph, 17)} ${name}</button>`).join('')}</div>
-        <details class="demo-more"><summary>More demo accounts</summary><div>${extraDemoAccounts.map(([id,name]) =>
-          `<button type="button" class="text-button" data-action="demo" data-id="${id}">${name}</button>`).join('')}</div></details>
-        <p class="demo-error form-error" role="alert" hidden></p>
-      </section>` : ''}
+      </form>
+      ${config.setup_required ? '<a href="#setup" class="text-link verify-link">Set up the Registrar account</a><br>' : ''}
       ${window.top !== window.self ? '<a class="text-link verify-link" href="/" target="_blank" rel="noopener">Open Hub in a new tab</a><br>' : ''}
       <a href="#verify" class="text-link verify-link">${icon('circleCheck', 16)} Verify a clearance slip ${icon('arrow', 16)}</a>
       <a href="#programs" class="text-link verify-link program-link">${icon('book', 16)} Program offerings</a>
-      ${config.demo && !config.hosted_demo ? `<div class="project-links" aria-label="IT312 project files"><a href="/project/IT312-technical-documentation.pdf">Technical documentation</a>${config.source_download ? '<a href="/project/DNSC-e-Clearance-Hub-source.zip">Source code</a>' : ''}</div>` : ''}
+
     </div></main>
   </div>`;
 }
@@ -175,7 +163,7 @@ function shell(content) {
       <div class="top-actions"><div class="term">${icon('calendar', 16)}<span class="term-full">${escapeHtml(config.term)}</span><span class="term-short">AY 2026–2027</span></div></div>
     </header>
     <main class="content" id="main" tabindex="-1">${content}</main>
-    <footer class="footer"><span>Davao del Norte State College</span>${config.demo ? '<span>IT312 demo · Synthetic starter data</span>' : ''}</footer></div>`;
+    <footer class="footer"><span>Davao del Norte State College</span><span>IT312 coursework · Synthetic records</span></footer></div>`;
 }
 
 function pill(value, pending = false) {
@@ -291,7 +279,7 @@ function importRows(items) {
 }
 
 function adminOverview() {
-  return `${heading('Registrar overview', 'Monitor campus-wide clearance and office imports.', config.hosted_demo ? '' : button('Sync sources', 'sync', 'history'))}
+  return `${heading('Registrar overview', 'Monitor campus-wide clearance and office imports.', `<div class="report-options">${config.registrar_sync ? button('Sync Registrar', 'sync-registrar', 'history', 'secondary') : ''}${button('Import office files', 'upload', 'clipboard')}</div>`)}
     <section class="stats role-stats" aria-label="Clearance summary">
       ${stat(payload.total, 'Active students', 'From the Registrar masterlist', 'cleared', 'users')}
       ${stat(payload.cleared, 'Fully cleared', 'Approved by every campus office', 'cleared', 'circleCheck')}
@@ -307,7 +295,7 @@ function adminOverview() {
 }
 
 function logs() {
-  return `${heading('Import logs', 'Review processed exports and find the reason each row or file was rejected.')}
+  return `${heading('Import logs', 'Review processed exports and find the reason each row or file was rejected.', button('Import office files', 'upload', 'clipboard'))}
     <section class="panel"><div class="panel-heading"><h2>Processed exports</h2></div><div class="office-list">${importRows(payload.imports)}</div></section>
     <section class="panel spaced"><div class="panel-heading"><h2>Rejected records and files</h2></div><div class="office-list">
     ${payload.records.map((record) => `<div class="read-row"><div><strong>${escapeHtml(record.filename)}${record.row_number ? ` · Row ${record.row_number}` : ' · File'}</strong><small>${escapeHtml(record.reason)}</small></div><time>${readDate(record.occurred)}</time></div>`).join('') || '<p class="empty-state">No rejects recorded.</p>'}</div></section>`;
@@ -367,6 +355,52 @@ function programs() {
     </div><div class="program-grid" id="program-results" aria-live="polite">${programGroups()}</div>`;
 }
 
+function setupContent() {
+  if (config.owner_setup && !config.owner_signed_in) {
+    return `${heading('Set up the Registrar account', 'Sign in as the site owner to create the first administrator.')}
+      <section class="panel verify-panel"><a class="button primary" href="/signin-with-chatgpt?return_to=%2F%23setup" target="_top">Continue with owner sign-in</a></section>`;
+  }
+  return `${heading('Set up the Registrar account', 'Choose the email and password for the first administrator.')}
+    <section class="panel verify-panel"><form id="setup-form" class="request-fields">
+      ${config.owner_setup ? '' : '<label>Setup code<input name="setup_code" type="password" autocomplete="off" required maxlength="128"></label>'}
+      <label>Administrator email<input name="email" type="email" autocomplete="username" required maxlength="154"></label>
+      <label>Choose a password<input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+      <button class="button primary" type="submit">Create Registrar account</button>
+      <p class="form-error" role="alert" hidden></p>
+    </form></section>`;
+}
+
+function accountList() {
+  return `${heading('Manage accounts', 'Create accounts for students, clearance staff and Registrar administrators.', button('Create account', 'new-account', 'plus'))}
+    <section class="panel"><div class="panel-heading"><h2>Portal accounts</h2></div><div class="office-list">
+      ${payload.accounts.map((account) => `<div class="read-row"><div><strong>${escapeHtml(account.email)}</strong>
+        <small>${escapeHtml(account.student_id || officeNames[account.office] || 'Registrar administration')}</small></div>
+        <span class="pill cleared">${escapeHtml(account.role)}</span></div>`).join('')}
+    </div></section>`;
+}
+
+function addAccount(trigger) {
+  openDialog('Create a portal account', `<form id="account-form"><div class="dialog-body request-fields">
+    <label>Email address<input name="email" required type="email" maxlength="154" autocomplete="off"></label>
+    <label>Initial password<input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+    <label>Role<select id="account-role" name="role"><option value="student">Student</option><option value="staff">Office staff</option><option value="admin">Administrator</option></select></label>
+    <label id="student-field">Student<select name="student_id" required><option value="">Select a student</option>
+      ${payload.students.map((student) => `<option value="${escapeHtml(student.id)}">${escapeHtml(student.name)} · ${escapeHtml(student.id)}</option>`).join('')}</select></label>
+    <label id="office-field" hidden>Office<select name="office" disabled><option value="">Select an office</option>
+      ${Object.entries(payload.offices).map(([id, name]) => `<option value="${id}">${escapeHtml(name)}</option>`).join('')}</select></label>
+    <p class="form-error" role="alert" hidden></p></div>
+    <div class="dialog-actions">${button('Cancel', 'close', '', 'secondary')}<button class="button primary" type="submit">Save account</button></div></form>`, trigger);
+}
+
+function uploadDialog(trigger) {
+  openDialog('Import signed office records', `<form id="import-form"><div class="dialog-body request-fields">
+    <p>Choose a Library XML or Accounting CSV export and its matching JSON manifest.</p>
+    <label>Office export<input type="file" name="export_file" accept=".xml,.csv" required></label>
+    <label>Signed manifest<input type="file" name="manifest" accept=".json" required></label>
+    <p class="form-error" role="alert" hidden></p></div>
+    <div class="dialog-actions">${button('Cancel', 'close', '', 'secondary')}<button type="submit" class="button primary">Import files</button></div></form>`, trigger);
+}
+
 function render() {
   app.classList.toggle('guest', !user);
   if (currentPage === 'login') {
@@ -374,12 +408,12 @@ function render() {
     return;
   }
   if (!user) {
-    app.innerHTML = `<header class="guest-top">${brand()}<a class="text-link" href="#">Sign in ${icon('arrow', 18)}</a></header><main id="main" class="content ${currentPage === 'programs' ? 'public-programs' : 'guest-content'}" tabindex="-1">${currentPage === 'programs' ? programs() : verifyContent()}</main>`;
+    app.innerHTML = `<header class="guest-top">${brand()}<a class="text-link" href="#">Sign in ${icon('arrow', 18)}</a></header><main id="main" class="content ${currentPage === 'programs' ? 'public-programs' : 'guest-content'}" tabindex="-1">${currentPage === 'programs' ? programs() : currentPage === 'setup' ? setupContent() : verifyContent()}</main>`;
     return;
   }
   const renderers = {
     dashboard, clearance: studentClearance, activity, queue: staffQueue,
-    overview: adminOverview, imports: logs, audit: auditLog, verify: verifyContent, help, programs,
+    overview: adminOverview, accounts: accountList, imports: logs, audit: auditLog, verify: verifyContent, help, programs,
   };
   const needsData = !['verify', 'help', 'programs'].includes(currentPage);
   const content = loadError ? `<div class="panel error-panel" role="alert"><p>${escapeHtml(loadError)}</p>${button('Try again', 'retry', 'history')}</div>`
@@ -405,7 +439,7 @@ async function load({ focus = false } = {}) {
   try {
     const endpoints = {
       dashboard: '/me/clearance', clearance: '/me/clearance', activity: '/me/clearance',
-      queue: '/staff/queue', overview: '/admin/overview', imports: '/admin/rejects', audit: '/admin/audit',
+      queue: '/staff/queue', overview: '/admin/overview', accounts: '/admin/accounts', imports: '/admin/rejects', audit: '/admin/audit',
     };
     if (next === 'programs' && !catalog) {
       const data = await api('/programs');
@@ -545,6 +579,24 @@ async function onSubmit(event) {
     if (form.id === 'login-form') {
       const result = await api('/login', { method: 'POST', data });
       await signIn(result.user);
+    } else if (form.id === 'setup-form') {
+      const result = await api('/setup', { method: 'POST', data });
+      config.setup_required = false;
+      await signIn(result.user);
+    } else if (form.id === 'account-form') {
+      await api('/admin/accounts', { method: 'POST', data });
+      dialog.close();
+      await load();
+      showToast('Portal account created.');
+    } else if (form.id === 'import-form') {
+      const outcome = await api('/admin/imports', { method: 'POST', data: new FormData(form) });
+      if (outcome.status === 'quarantined') {
+        formError(form, outcome.reason);
+        return;
+      }
+      dialog.close();
+      await load();
+      showToast(outcome.status === 'queued' ? 'Upload queued.' : `Export imported. ${outcome.accepted} accepted, ${outcome.rejected} rejected.`);
     } else if (form.id === 'verify-form') {
       const resultNode = document.querySelector('#verify-result');
       resultNode.replaceChildren();
@@ -571,6 +623,16 @@ async function onSubmit(event) {
 }
 
 document.addEventListener('submit', onSubmit);
+dialog.addEventListener('change', (event) => {
+  if (event.target.id !== 'account-role') return;
+  for (const [selector, active] of [['#student-field', event.target.value === 'student'], ['#office-field', event.target.value === 'staff']]) {
+    const label = dialog.querySelector(selector);
+    const select = label.querySelector('select');
+    label.hidden = !active;
+    select.disabled = !active;
+    select.required = active;
+  }
+});
 document.addEventListener('input', (event) => {
   if (event.target.id === 'program-search' && currentPage === 'programs') {
     programQuery = event.target.value;
@@ -601,6 +663,8 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'close') return dialog.close();
+  if (action === 'new-account') return addAccount(trigger);
+  if (action === 'upload') return uploadDialog(trigger);
   if (action === 'profile') return profileDialog(trigger);
   if (action === 'office') return officeDialog(trigger, id);
   if (action === 'request') return requestDialog(trigger, id);
@@ -625,17 +689,14 @@ document.addEventListener('click', async (event) => {
   }
   trigger.disabled = true;
   try {
-    if (action === 'demo') {
-      const result = await api('/demo', { method: 'POST', data: { account: id } });
-      await signIn(result.user);
-    } else if (action === 'logout') {
+    if (action === 'logout') {
       await api('/session', { method: 'DELETE' });
       dialog.close();
       await signIn(null);
-    } else if (action === 'sync') {
+    } else if (action === 'sync-registrar') {
       const result = await api('/admin/sync', { method: 'POST', data: {} });
       await load();
-      showToast(`Registrar roster synced. ${result.files.length} office files handled.`);
+      showToast(`Registrar synchronized. ${result.roster} active students.`);
     } else if (action === 'slip') {
       studentSlip = await api('/me/slips', { method: 'POST', data: {} });
       openDialog('Clearance slip', `<div class="dialog-body slip-body"><div class="detail-status"><strong>Student ID ${escapeHtml(studentSlip.student_id)}</strong>${pill('CLEARED')}</div>
@@ -652,13 +713,7 @@ document.addEventListener('click', async (event) => {
       dialog.close();
     }
   } catch (error) {
-    if (action === 'demo') {
-      const field = document.querySelector('.demo-error');
-      field.textContent = error.message;
-      field.hidden = false;
-    } else {
-      openDialog('Action unavailable', `<div class="dialog-body"><p role="alert">${escapeHtml(error.message)}</p></div>`, trigger);
-    }
+    openDialog('Action unavailable', `<div class="dialog-body"><p role="alert">${escapeHtml(error.message)}</p></div>`, trigger);
   } finally {
     trigger.disabled = false;
   }
