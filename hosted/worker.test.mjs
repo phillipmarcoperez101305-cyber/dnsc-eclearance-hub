@@ -56,13 +56,19 @@ const stranger = client();
 const logIn = (call, email, password = testPassword) => call('/api/login', { email, password });
 
 test('setup is secured and demo bypass is unavailable', async () => {
-  assert.equal((await stranger('/')).status,200);
+  const landing = await runtime.dispatchFetch(origin + '/', { redirect: 'manual' });
+  assert.equal(landing.status, 302);
+  assert.equal(landing.headers.get('Location'), pagesURL);
+  assert.equal((await stranger('/owner')).status, 200);
   assert.equal((await json(stranger('/api/config'))).setup_required, true);
   assert.equal((await stranger('/api/me/clearance')).status,401);
   assert.notEqual((await stranger('/api/demo', { account: 'admin' })).status, 200);
   assert.equal((await stranger('/api/setup', { setup_code: 'bad', email: 'registrar@project.test', password: testPassword })).status, 403);
   assert.equal((await admin('/api/setup', { setup_code: 'test-setup-code', email: 'registrar@project.test', password: testPassword })).status, 200);
   assert.equal((await stranger('/api/setup', { setup_code: 'test-setup-code', email: 'other@project.test', password: testPassword })).status, 409);
+  const closedSetup = await runtime.dispatchFetch(origin + '/owner', { redirect: 'manual' });
+  assert.equal(closedSetup.status, 302);
+  assert.equal(closedSetup.headers.get('Location'), pagesURL);
 });
 
 test('Registrar provisions password-protected student and office accounts', async () => {

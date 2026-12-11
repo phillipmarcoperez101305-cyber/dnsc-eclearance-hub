@@ -426,7 +426,16 @@ async function route(request, env) {
   const { method } = request;
   if (!pathname.startsWith('/api/')) {
     if (!['GET', 'HEAD'].includes(method)) fail(405, 'Method unavailable.');
-    return staticResponse(pathname, method);
+    if (env.HUB_PUBLIC_VERIFY_URL && (pathname === '/' || (pathname === '/owner' && await setupComplete(env)))) {
+      const target = new URL(env.HUB_PUBLIC_VERIFY_URL);
+      if (target.protocol === 'https:' && target.origin !== origin && !target.username && !target.password) {
+        return safe(new Response(null, {
+          status: 302,
+          headers: { Location: target.href, 'Cache-Control': 'no-store' },
+        }));
+      }
+    }
+    return staticResponse(pathname === '/owner' ? '/' : pathname, method);
   }
   const pages = pagesRequest(request, env);
   if (method === 'OPTIONS' && pages) {
