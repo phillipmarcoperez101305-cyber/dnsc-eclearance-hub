@@ -1,0 +1,69 @@
+{
+  "source": "https://dnsc.edu.ph/program-offerings/",
+  "groups": [
+    {
+      "name": "Institute of Computing",
+      "abbreviation": "IC",
+      "level": "Undergraduate",
+      "programs": [
+        ["IS", "BSIS", "Bachelor of Science in Information Systems"],
+        ["IT", "BSIT", "Bachelor of Science in Information Technology"]
+      ]
+    },
+    {
+      "name": "Institute of Aquatic and Applied Sciences",
+      "abbreviation": "IAAS",
+      "level": "Undergraduate",
+      "programs": [
+        ["AF", "BSAF", "Bachelor of Science in Agro-Forestry"],
+        ["FAS", "BSFAS", "Bachelor of Science in Fisheries and Aquatic Sciences"],
+        ["FT", "BSFT", "Bachelor of Science in Food Technology"],
+        ["MB", "BSMB", "Bachelor of Science in Marine Biology"]
+      ]
+    },
+    {
+      "name": "Institute of Business and Public Affairs",
+      "abbreviation": "IBPA",
+      "level": "Undergraduate",
+      "programs": [
+        ["PA", "BPA", "Bachelor of Public Administration"],
+        ["CRIM", "BSCrim", "Bachelor of Science in Criminology"],
+        ["DRM", "BSDRM", "Bachelor of Science in Disaster Resilience and Management"],
+        ["ENTREP", "BS ENTREP", "Bachelor of Science in Entrepreneurship"],
+        ["SW", "BSSW", "Bachelor of Science in Social Work"],
+        ["TM", "BSTM", "Bachelor of Science in Tourism Management"]
+      ]
+    },
+    {
+      "name": "Institute of Teacher Education",
+      "abbreviation": "ITED",
+      "level": "Undergraduate",
+      "programs": [
+        ["COMM", "BACOMM", "Bachelor of Arts in Communication"],
+        ["EDENG", "BSEd English", "Bachelor of Secondary Education major in English"],
+        ["EDMATH", "BSEd Mathematics", "Bachelor of Secondary Education major in Mathematics"],
+        ["EDSCI", "BSEd Science", "Bachelor of Secondary Education major in Science"],
+        ["TLED", "BTLEd", "Bachelor of Technology and Livelihood Education"],
+        ["PED", "BPEd", "Bachelor of Physical Education"]
+      ]
+    },
+    {
+      "name": "Graduate Programs",
+      "abbreviation": "",
+      "level": "Graduate",
+      "programs": [
+        ["PHDEM", "PhD EM", "Doctor of Philosophy in Educational Management"],
+        ["PHDSE", "PhD SciEd", "Doctor of Philosophy in Science Education"],
+        ["PHDELST", "PhD ELST", "Doctor of Philosophy in English Language Studies and Teaching"],
+        ["MIT", "MIT", "Master in Information Technology"],
+        ["MFMA", "MFM AQUA", "Master in Fisheries Management – Aquaculture Technology"],
+        ["MFMFP", "MFM FP", "Master in Fisheries Management – Fish Processing"],
+        ["MSMB", "MSMB", "Master of Science in Marine Biodiversity"],
+        ["MAEM", "MAEM", "Master of Arts in Educational Management"],
+        ["MAEDELST", "MAEd ELST", "Master of Arts in Education – English Language Studies and Teaching"],
+        ["MSTM", "MST Math", "Master of Science Teaching – Mathematics"],
+        ["MSTGS", "MST GenSci", "Master of Science Teaching – General Science"]
+      ]
+    }
+  ]
+}

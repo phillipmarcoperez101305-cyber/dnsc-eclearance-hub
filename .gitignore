@@ -1,0 +1,7 @@
+**/.env
+**/.venv/
+**/runtime/
+**/__pycache__/
+**/node_modules/
+**/dist/
+**/DNSC-Demo-Logins.txt

@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "node build.mjs", "test": "node --test worker.test.mjs"},
+  "dependencies": {"esbuild": "0.25.12", "qrcode-generator": "1.4.4"},
+  "devDependencies": {"miniflare": "4.20251001.0"}
+}
