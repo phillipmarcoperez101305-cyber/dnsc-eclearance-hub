@@ -361,11 +361,11 @@ function programs() {
 function setupContent() {
   if (apiOrigin) {
     return `${heading('Set up the Registrar account', 'The site owner must sign in once to create the first administrator.')}
-      <section class="panel verify-panel"><a class="button primary" href="${apiOrigin}/#setup">Continue to owner setup</a></section>`;
+      <section class="panel verify-panel"><a class="button primary" href="${apiOrigin}/owner#setup">Continue to owner setup</a></section>`;
   }
   if (config.owner_setup && !config.owner_signed_in) {
     return `${heading('Set up the Registrar account', 'Sign in as the site owner to create the first administrator.')}
-      <section class="panel verify-panel"><a class="button primary" href="/signin-with-chatgpt?return_to=%2F%23setup" target="_top">Continue with owner sign-in</a></section>`;
+      <section class="panel verify-panel"><a class="button primary" href="/signin-with-chatgpt?return_to=%2Fowner%23setup" target="_top">Continue with owner sign-in</a></section>`;
   }
   return `${heading('Set up the Registrar account', 'Choose the email and password for the first administrator.')}
     <section class="panel verify-panel"><form id="setup-form" class="request-fields">
