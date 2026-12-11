@@ -26,4 +26,4 @@ Build and test with `npm ci`, `npm run build` and `npm test`. Tests use the Work
 
 Run `node build-pages.mjs <https-api-origin>` to produce the static frontend in `dist/pages/`. Publish the contents to GitHub Pages and configure the API Worker with `HUB_PAGES_ORIGIN` set to that GitHub Pages origin. GitHub Pages hosts the interface. The existing Worker and D1 continue to own the account sessions, clearance records, imports, and QR checks.
 
-First-time owner setup happens on the main Hub. For sign-in from GitHub Pages, the Worker limits credentialed requests to the configured origin and issues a partitioned session cookie. The interface links to the main Hub for visitors whose browsers block those cookies.
+First-time owner setup happens on the main Hub. For sign-in from GitHub Pages, the Worker limits credentialed requests to the configured origin and issues a partitioned session cookie. Set `HUB_PUBLIC_VERIFY_URL` to the full GitHub Pages address, including the repository path, to direct new QR slips to GitHub Pages.

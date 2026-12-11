@@ -3,9 +3,11 @@ import { createHash, createHmac } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { Miniflare } from 'miniflare';
+import qrFactory from 'qrcode-generator';
 
 const origin = 'https://hub.example.test';
 const pagesOrigin = 'https://example.github.io';
+const pagesURL = pagesOrigin + '/dnsc-eclearance-hub/';
 const key = 'course-test-import-key';
 const testPassword = 'course-test-passphrase';
 let runtime;
@@ -13,7 +15,7 @@ before(async () => {
   runtime = new Miniflare({
     modules: true, scriptPath: 'dist/server/index.js',
     d1Databases: { DB: 'dnsctest' },
-    bindings: { HUB_SLIP_KEY: 'test-signing-key-for-dnsc-slips', HUB_SETUP_KEY: 'test-setup-code', HUB_IMPORT_KEY: key, HUB_PAGES_ORIGIN: pagesOrigin },
+    bindings: { HUB_SLIP_KEY: 'test-signing-key-for-dnsc-slips', HUB_SETUP_KEY: 'test-setup-code', HUB_IMPORT_KEY: key, HUB_PAGES_ORIGIN: pagesOrigin, HUB_PUBLIC_VERIFY_URL: pagesURL },
     compatibilityDate: '2025-10-01',
   });
   const db = await runtime.getD1Database('DB');
@@ -91,7 +93,10 @@ test('authentic shared student and staff accounts see the same clearance', async
 test('public QR verification and revocation on current clearance', async () => {
   const slip = await json(cleared('/api/me/slips', {}));
   assert.match(slip.token, /^[\w-]{16}\.[\w-]{43}$/);
-  assert.ok(slip.qr.startsWith('data:image/svg+xml;base64,'));
+  const expectedQR = qrFactory(0, 'M');
+  expectedQR.addData(`${pagesURL}#verify/${slip.token}`);
+  expectedQR.make();
+  assert.equal(slip.qr, 'data:image/svg+xml;base64,' + btoa(expectedQR.createSvgTag(4, 16)));
   assert.equal((await json(stranger('/api/slips/verify', {token:slip.token}))).valid,true);
   assert.equal((await staff('/api/staff/students/2023-75691/affairs',{memberships:'',unreturned:1},'PUT')).status,200);
   assert.equal((await stranger('/api/slips/verify',{token:slip.token})).status,410);

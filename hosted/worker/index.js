@@ -270,6 +270,10 @@ async function signOut(request, env) {
 async function issueSlip(env, current, data, origin) {
   const id = current.user.student_id;
   if (clearance(data, id).overall !== 'CLEARED') fail(409, 'All offices must be cleared before a slip can be issued.');
+  const verificationURL = new URL(env.HUB_PUBLIC_VERIFY_URL ?? origin);
+  if (verificationURL.protocol !== 'https:' || verificationURL.username || verificationURL.password) {
+    fail(503, 'The clearance verification address is unavailable.');
+  }
   const key = await hmacKey(env);
   const nonce = randomId().slice(0, 16);
   const issued = now();
@@ -278,8 +282,9 @@ async function issueSlip(env, current, data, origin) {
     .bind(nonce, current.space, id, clearanceRevision(data, id), issued, expires).run();
   const signature = base64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(nonce))));
   const token = `${nonce}.${signature}`;
+  verificationURL.hash = 'verify/' + token;
   const qr = qrFactory(0, 'M');
-  qr.addData(`${origin}/#verify/${token}`);
+  qr.addData(verificationURL.href);
   qr.make();
   return json({
     token, qr: 'data:image/svg+xml;base64,' + btoa(qr.createSvgTag(4, 16)),
