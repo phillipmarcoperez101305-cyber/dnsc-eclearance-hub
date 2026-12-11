@@ -21,3 +21,9 @@ Declare D1 as `DB` and configure the following through the hosting provider's se
 The local Flask edition remains the course's Python/SQLite implementation. It includes the separate HTTP mock Registrar, filesystem drop folder and daily automation. The hosted Worker processes uploaded pairs immediately. It has no separately scheduled daily import or HOLD summary at this URL.
 
 Build and test with `npm ci`, `npm run build` and `npm test`. Tests use the Worker bundle with isolated Miniflare D1. The deployment archive contains the Sites manifest, bundled Worker and versioned SQL migrations.
+
+## GitHub Pages frontend
+
+Run `node build-pages.mjs <https-api-origin>` to produce the static frontend in `dist/pages/`. Publish the contents to GitHub Pages and configure the API Worker with `HUB_PAGES_ORIGIN` set to that GitHub Pages origin. GitHub Pages hosts the interface. The existing Worker and D1 continue to own the account sessions, clearance records, imports, and QR checks.
+
+First-time owner setup happens on the main Hub. For sign-in from GitHub Pages, the Worker limits credentialed requests to the configured origin and issues a partitioned session cookie. The interface links to the main Hub for visitors whose browsers block those cookies.

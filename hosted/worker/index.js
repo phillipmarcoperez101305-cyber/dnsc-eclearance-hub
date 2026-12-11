@@ -44,8 +44,24 @@ function safe(response) {
 function json(value, status = 200) {
   return safe(Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } }));
 }
-function authCookie(name, value, age) {
-  return `${name}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly; SameSite=Lax`;
+const pagesSessionName = '__Host-dnsc-pages-session';
+function pagesRequest(request, env) {
+  return Boolean(env.HUB_PAGES_ORIGIN && request.headers.get('Origin') === env.HUB_PAGES_ORIGIN);
+}
+function cookieName(request, env) {
+  return pagesRequest(request, env) ? pagesSessionName : sessionName;
+}
+function authCookie(request, env, value, age) {
+  const cookie = `${cookieName(request, env)}=${value}; Path=/; Max-Age=${age}; Secure; HttpOnly`;
+  return cookie + (pagesRequest(request, env) ? '; SameSite=None; Partitioned' : '; SameSite=Lax');
+}
+function withPagesHeaders(response, request, env) {
+  if (!new URL(request.url).pathname.startsWith('/api/')) return response;
+  response.headers.append('Vary', 'Origin');
+  if (!pagesRequest(request, env)) return response;
+  response.headers.set('Access-Control-Allow-Origin', env.HUB_PAGES_ORIGIN);
+  response.headers.set('Access-Control-Allow-Credentials', 'true');
+  return response;
 }
 function cookie(request, name) {
   const match = request.headers.get('Cookie')?.split(';').map((part) => part.trim()).find((part) => part.startsWith(name + '='));
@@ -78,7 +94,7 @@ function db(env) {
   return env.DB;
 }
 async function session(request, env) {
-  const token = cookie(request, sessionName);
+  const token = cookie(request, cookieName(request, env));
   if (!token) return null;
   const row = await db(env).prepare('SELECT u.email,u.role,u.student_id,u.office FROM clearance_sessions s JOIN clearance_users u ON u.email=s.email WHERE s.id=? AND s.expires>?')
     .bind(await sha256(token), now()).first();
@@ -168,13 +184,13 @@ async function rateLimit(request, env) {
 
 async function issueSession(request, env, user) {
   const token = randomId();
-  const previous = cookie(request, sessionName);
+  const previous = cookie(request, cookieName(request, env));
   const queries = [db(env).prepare('DELETE FROM clearance_sessions WHERE expires<=?').bind(now())];
   if (previous) queries.push(db(env).prepare('DELETE FROM clearance_sessions WHERE id=?').bind(await sha256(previous)));
   queries.push(db(env).prepare('INSERT INTO clearance_sessions VALUES (?,?,?)').bind(await sha256(token), user.email, now()+lifetime));
   await db(env).batch(queries);
   const response = json({ user: accountUser(user) });
-  response.headers.append('Set-Cookie', authCookie(sessionName, token, lifetime));
+  response.headers.append('Set-Cookie', authCookie(request, env, token, lifetime));
   return response;
 }
 async function signIn(request, env) {
@@ -245,10 +261,10 @@ async function createAccount(request, env, data) {
 }
 
 async function signOut(request, env) {
-  const token = cookie(request, sessionName);
+  const token = cookie(request, cookieName(request, env));
   if (token) await db(env).prepare('DELETE FROM clearance_sessions WHERE id=?').bind(await sha256(token)).run();
   return safe(new Response(null, { status: 204, headers: {
-    'Cache-Control': 'no-store', 'Set-Cookie': authCookie(sessionName, '', 0),
+    'Cache-Control': 'no-store', 'Set-Cookie': authCookie(request, env, '', 0),
   } }));
 }
 async function issueSlip(env, current, data, origin) {
@@ -407,12 +423,29 @@ async function route(request, env) {
     if (!['GET', 'HEAD'].includes(method)) fail(405, 'Method unavailable.');
     return staticResponse(pathname, method);
   }
+  const pages = pagesRequest(request, env);
+  if (method === 'OPTIONS' && pages) {
+    const requestedMethod = request.headers.get('Access-Control-Request-Method');
+    if (!['GET', 'POST', 'PUT', 'DELETE'].includes(requestedMethod) ||
+        pathname === '/api/setup' || (request.headers.get('Access-Control-Request-Headers') ?? '')
+          .split(',').some((header) => !['', 'content-type'].includes(header.trim().toLowerCase()))) {
+      fail(403, 'This cross-site request is unavailable.');
+    }
+    return safe(new Response(null, { status: 204, headers: {
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Max-Age': '600',
+    } }));
+  }
   const endpoint = `${method} ${pathname}`;
   const report = endpoint === 'GET /api/reports';
   if ([...searchParams].some(([key]) => key !== 'format' || !report) || searchParams.getAll('format').length > 1) fail(400, 'Unsupported query parameter.');
   if (!['GET', 'HEAD'].includes(method)) {
-    if (request.headers.get('Origin') && request.headers.get('Origin') !== origin ||
-      request.headers.get('Sec-Fetch-Site') === 'cross-site') fail(403, 'Cross-site requests are unavailable.');
+    const suppliedOrigin = request.headers.get('Origin');
+    if (pages ? pathname === '/api/setup' :
+      (suppliedOrigin && suppliedOrigin !== origin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
+      fail(403, 'Cross-site requests are unavailable.');
+    }
   }
   switch (endpoint) {
     case 'GET /api/config': return json({ course_hosted: true, setup_required: !await setupComplete(env), owner_signed_in: isSiteOwner(request, env),
@@ -563,11 +596,11 @@ async function route(request, env) {
 export default {
   async fetch(request, env) {
     try {
-      return await route(request, env);
+      return withPagesHeaders(await route(request, env), request, env);
     } catch (error) {
-      if (error instanceof ApiError) return json({ error: error.message }, error.status);
+      if (error instanceof ApiError) return withPagesHeaders(json({ error: error.message }, error.status), request, env);
       console.error('Hub request failed', error?.name, error?.message);
-      return json({ error: 'The Hub could not complete your request.' }, 500);
+      return withPagesHeaders(json({ error: 'The Hub could not complete your request.' }, 500), request, env);
     }
   },
 };

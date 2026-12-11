@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { Miniflare } from 'miniflare';
 
 const origin = 'https://hub.example.test';
+const pagesOrigin = 'https://example.github.io';
 const key = 'course-test-import-key';
 const testPassword = 'course-test-passphrase';
 let runtime;
@@ -12,7 +13,7 @@ before(async () => {
   runtime = new Miniflare({
     modules: true, scriptPath: 'dist/server/index.js',
     d1Databases: { DB: 'dnsctest' },
-    bindings: { HUB_SLIP_KEY: 'test-signing-key-for-dnsc-slips', HUB_SETUP_KEY: 'test-setup-code', HUB_IMPORT_KEY: key },
+    bindings: { HUB_SLIP_KEY: 'test-signing-key-for-dnsc-slips', HUB_SETUP_KEY: 'test-setup-code', HUB_IMPORT_KEY: key, HUB_PAGES_ORIGIN: pagesOrigin },
     compatibilityDate: '2025-10-01',
   });
   const db = await runtime.getD1Database('DB');
@@ -136,4 +137,31 @@ test('reports mask student IDs and logout revokes sessions', async () => {
   }
   assert.equal((await student('/api/session', undefined,'DELETE')).status,204);
   assert.equal((await student('/api/me/clearance')).status,401);
+});
+
+test('Pages access is origin-scoped and uses separate partitioned sessions', async () => {
+  const preflight = await runtime.dispatchFetch(origin + '/api/login', {
+    method: 'OPTIONS', headers: { Origin: pagesOrigin, 'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type' },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), pagesOrigin);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Credentials'), 'true');
+  const login = await runtime.dispatchFetch(origin + '/api/login', {
+    method: 'POST', headers: { Origin: pagesOrigin, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' },
+    body: JSON.stringify({ email: 'affairs@project.test', password: testPassword }),
+  });
+  assert.equal(login.status, 200);
+  const header = login.headers.get('Set-Cookie');
+  assert.match(header, /^__Host-dnsc-pages-session=/);
+  assert.match(header, /; Secure; HttpOnly; SameSite=None; Partitioned/);
+  const cookie = header.split(';')[0];
+  const session = await runtime.dispatchFetch(origin + '/api/session', { headers: { Origin: pagesOrigin, Cookie: cookie } });
+  assert.equal((await session.json()).user.role, 'staff');
+  const denied = await runtime.dispatchFetch(origin + '/api/login', {
+    method: 'POST', headers: { Origin: 'https://untrusted.example', 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' },
+    body: JSON.stringify({ email: 'affairs@project.test', password: testPassword }),
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get('Access-Control-Allow-Origin'), null);
 });

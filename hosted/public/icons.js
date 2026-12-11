@@ -33,4 +33,4 @@ export function icon(name, size = 20) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`;
 }
 
-export const seal = '<img class="seal" src="/assets/dnsc-seal.png" alt="" width="46" height="46">';
+export const seal = '<img class="seal" src="./assets/dnsc-seal.png" alt="" width="46" height="46">';

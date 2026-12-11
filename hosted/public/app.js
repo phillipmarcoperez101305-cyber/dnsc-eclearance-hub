@@ -2,6 +2,8 @@ import { icon, seal } from './icons.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
+const apiOrigin = document.querySelector('meta[name="hub-api-origin"]')?.content ?? '';
+const siteURL = apiOrigin || window.location.origin;
 const media = matchMedia('(max-width: 820px)');
 const officeIcons = { registrar: 'landmark', library: 'book', accounting: 'wallet', 'student-affairs': 'users' };
 const officeNames = {
@@ -54,12 +56,12 @@ async function api(path, options = {}) {
   const isForm = data instanceof FormData;
   let response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(`${apiOrigin}/api${path}`, {
       method, headers: data === undefined || isForm ? {} : { 'Content-Type': 'application/json' },
-      body: data === undefined || isForm ? data : JSON.stringify(data), cache: 'no-store',
+      body: data === undefined || isForm ? data : JSON.stringify(data), cache: 'no-store', credentials: 'include',
     });
   } catch {
-    throw new Error('The Hub is unreachable. Check your connection and try again.');
+    throw new Error(apiOrigin ? 'The Hub API is unreachable. You can open the Hub directly below.' : 'The Hub is unreachable. Check your connection and try again.');
   }
   if (response.status === 204) return null;
   const body = await response.json().catch(() => null);
@@ -124,7 +126,8 @@ function loginScreen() {
         <button class="button primary auth-submit" type="submit">Sign in ${icon('arrow', 17)}</button>
         <p class="form-error" role="alert" hidden></p>
       </form>
-      ${config.setup_required ? '<a href="#setup" class="text-link verify-link">Set up the Registrar account</a><br>' : ''}
+      ${config.setup_required ? `<a href="${apiOrigin ? apiOrigin + '/#setup' : '#setup'}" class="text-link verify-link">Set up the Registrar account</a><br>` : ''}
+      ${apiOrigin ? `<a class="text-link verify-link" href="${apiOrigin}/">Open the Hub directly</a><br>` : ''}
       ${window.top !== window.self ? '<a class="text-link verify-link" href="/" target="_blank" rel="noopener">Open Hub in a new tab</a><br>' : ''}
       <a href="#verify" class="text-link verify-link">${icon('circleCheck', 16)} Verify a clearance slip ${icon('arrow', 16)}</a>
       <a href="#programs" class="text-link verify-link program-link">${icon('book', 16)} Program offerings</a>
@@ -289,7 +292,9 @@ function adminOverview() {
       <div class="office-list">${payload.offices.map((office) => `<div class="read-row"><span class="office-icon">${icon(officeIcons[office.office], 18)}</span>
         <div><strong>${escapeHtml(office.name)}</strong></div><span class="pill action">${office.holds} on hold</span></div>`).join('')}</div></section>
     <section class="panel"><div class="panel-heading"><div><h2>Registrar reports</h2><p>Download office and overall statuses with masked student IDs.</p></div></div>
-      <div class="report-options">${['csv', 'json', 'xml'].map((format) => `<a class="button secondary" href="/api/reports?format=${format}">${icon('clipboard', 17)} ${format.toUpperCase()}</a>`).join('')}</div></section></div>
+      <div class="report-options">${['csv', 'json', 'xml'].map((format) => apiOrigin
+        ? `<button class="button secondary" data-action="report" data-id="${format}" type="button">${icon('clipboard', 17)} ${format.toUpperCase()}</button>`
+        : `<a class="button secondary" href="/api/reports?format=${format}">${icon('clipboard', 17)} ${format.toUpperCase()}</a>`).join('')}</div></section></div>
     <section class="panel spaced"><div class="panel-heading"><div><h2>Recent imports</h2><p>Results from the signed course starter exports.</p></div><a class="text-link" href="#imports">Import logs ${icon('arrow', 16)}</a></div>
       <div class="office-list">${importRows(payload.imports)}</div></section>`;
 }
@@ -356,6 +361,10 @@ function programs() {
 }
 
 function setupContent() {
+  if (apiOrigin) {
+    return `${heading('Set up the Registrar account', 'Use the main Hub to set up the first administrator.')}
+      <section class="panel verify-panel"><a class="button primary" href="${apiOrigin ? apiOrigin + '/#setup' : '#setup'}">Open Registrar setup</a></section>`;
+  }
   if (config.owner_setup && !config.owner_signed_in) {
     return `${heading('Set up the Registrar account', 'Sign in as the site owner to create the first administrator.')}
       <section class="panel verify-panel"><a class="button primary" href="/signin-with-chatgpt?return_to=%2F%23setup" target="_top">Continue with owner sign-in</a></section>`;
@@ -693,6 +702,15 @@ document.addEventListener('click', async (event) => {
       await api('/session', { method: 'DELETE' });
       dialog.close();
       await signIn(null);
+    } else if (action === 'report') {
+      const response = await fetch(`${apiOrigin}/api/reports?format=${id}`, { credentials: 'include', cache: 'no-store' });
+      if (!response.ok) throw new Error('The report could not be downloaded. Sign in and try again.');
+      const resource = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = resource;
+      link.download = `clearance-report.${id}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(resource), 1000);
     } else if (action === 'sync-registrar') {
       const result = await api('/admin/sync', { method: 'POST', data: {} });
       await load();
@@ -744,7 +762,7 @@ window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
   installPrompt = event;
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 
 try {
   const [settings, session] = await Promise.all([api('/config'), api('/session')]);
@@ -754,5 +772,5 @@ try {
 } catch (error) {
   app.classList.add('guest');
   app.innerHTML = `<main class="content guest-content" id="main" tabindex="-1"><div class="panel error-panel" role="alert">
-     <h1>DNSC Clearance Hub</h1><p>${escapeHtml(error.message)}</p><a class="text-link" href="/" target="_blank" rel="noopener">Open Hub in a new tab ${icon('arrow', 16)}</a></div></main>`;
+     <h1>DNSC Clearance Hub</h1><p>${escapeHtml(error.message)}</p><a class="text-link" href="${siteURL}/" target="_blank" rel="noopener">Open Hub in a new tab ${icon('arrow', 16)}</a></div></main>`;
 }
